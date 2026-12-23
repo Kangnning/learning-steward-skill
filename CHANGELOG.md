@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.1 (2026-12-23)
+
+- `report` is write-once again: it persists a migration only on the load that performed it, instead of rewriting the file on every run
+- Migration window widened: pending points up to 14 days **before** `due` now resolve instead of being skipped (a pushed-forward due no longer strands them)
+- In-code note: "deterministic" refers to grading/search behaviour — item ids stay random uuid by design
+
 ## v1.2 (2026-12-23)
 
 **Migration notice: ledgers created by v1.0 are upgraded automatically on first load (schema v2). No manual action needed.**

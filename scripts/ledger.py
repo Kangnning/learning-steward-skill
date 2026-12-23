@@ -91,7 +91,7 @@ def migrate(l):
                     cand = datetime.date(yr, mm, dd)
                 except ValueError:
                     break  # impossible date -> skipped below
-                if datetime.timedelta(0) <= cand - anchor <= datetime.timedelta(days=90):
+                if datetime.timedelta(days=-14) <= cand - anchor <= datetime.timedelta(days=90):
                     point = cand
                     break
             if point:

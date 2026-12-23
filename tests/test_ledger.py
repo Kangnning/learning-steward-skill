@@ -156,6 +156,32 @@ def test_migration_anchor_uses_due_not_today(tmp_path):
     assert chain_dates(tmp_path, 'old') == ['2025-12-21', '2025-12-24']
 
 
+def test_report_writes_only_on_migration_load(tmp_path):
+    p = tmp_path / 'l.json'
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump({"items": [{"id": "s-0005", "topic": "old", "prompt": "", "source": "",
+                              "due": "2026-12-21", "chain": ["12-21:pending"],
+                              "done": False, "fails": 0, "note": ""}],
+                   "rule": "x", "last_ingest": None}, f)
+    run('report', '--file', str(p), '--date', '2026-12-21')   # migrating load -> persists
+    migrated = p.read_bytes()
+    assert b'schema_version' in migrated
+    run('report', '--file', str(p), '--date', '2026-12-21')   # plain read -> no rewrite
+    assert p.read_bytes() == migrated
+
+
+def test_migration_accepts_points_before_due(tmp_path):
+    p = tmp_path / 'l.json'
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump({"items": [{"id": "s-0006", "topic": "pushed", "prompt": "", "source": "",
+                              "due": "2026-12-21", "chain": ["12-11:pending", "12-24:pending"],
+                              "done": False, "fails": 0, "note": ""}],
+                   "rule": "x", "last_ingest": None}, f)
+    run('report', '--file', str(p), '--date', '2026-12-21')
+    it = next(x for x in ledger(tmp_path)['items'] if x['topic'] == 'pushed')
+    assert it['chain'] == ['2026-12-11:pending', '2026-12-24:pending']  # -10d resolves, not skipped
+
+
 def test_migration_backfills_stubborn_flag(tmp_path):
     p = tmp_path / 'l.json'
     with open(p, 'w', encoding='utf-8') as f:
