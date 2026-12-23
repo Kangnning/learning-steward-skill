@@ -2,8 +2,17 @@
 """study-steward ledger — deterministic 1/3/7 spaced-repetition bookkeeping.
 Rules: 2 consecutive correct => done; wrong => remaining points shift one step right;
 >=2 wrong => stubborn (appears daily until 2 consecutive correct). Idempotent add.
-All judgment inputs come from the user; this tool never guesses correctness."""
-import json, sys, argparse, datetime, zlib, os
+All judgment inputs come from the user; this tool never guesses correctness.
+
+Chain points store full ISO dates (YYYY-MM-DD:state) since v1.1; ledgers written
+by v1.0 (mm-dd:state) are migrated in place on first load."""
+import argparse
+import datetime
+import json
+import os
+import re
+import sys
+import uuid
 
 RULE = "1/3/7 spaced review; 2 consecutive correct => done; wrong => push; >=2 wrong => stubborn"
 STEPS = [1, 3, 7]
@@ -12,21 +21,52 @@ def d(s=None):
     return datetime.date.fromisoformat(s) if s else datetime.date.today()
 
 def key(t):
-    return 's-%04d' % (zlib.crc32(t.encode('utf-8')) % 10000)
+    return 's-' + uuid.uuid4().hex[:8]
 
 def load(p):
     if not os.path.exists(p):
         return {"items": [], "rule": RULE, "last_ingest": None}
-    return json.load(open(p, encoding='utf-8'))
+    return migrate(json.load(open(p, encoding='utf-8')))
 
 def save(p, l):
-    json.dump(l, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump(l, f, ensure_ascii=False, indent=2)
+
+_OLD = re.compile(r'^(\d{2})-(\d{2}):')
+
+def migrate(l):
+    """v1.0 ledgers stored chain points as mm-dd:state without a year.
+    Infer year: month >= current month -> this year, else next year."""
+    t0 = datetime.date.today()
+    n = 0
+    for it in l.get('items', []):
+        chain = it.get('chain') or []
+        if any(_OLD.match(c) for c in chain):
+            fixed = []
+            for c in chain:
+                m = _OLD.match(c)
+                if not m:
+                    fixed.append(c)
+                    continue
+                mm, dd = int(m.group(1)), int(m.group(2))
+                yr = t0.year if mm >= t0.month else t0.year + 1
+                try:
+                    fixed.append(f"{datetime.date(yr, mm, dd).isoformat()}:{c.split(':', 1)[1]}")
+                    n += 1
+                except ValueError:
+                    fixed.append(c)  # impossible date, keep as-is
+            it['chain'] = fixed
+            it['note'] = (it.get('note') or '') + f' | migrated@{t0.isoformat()}'
+    if n:
+        sys.stderr.write(f"migrated {n} legacy mm-dd chain point(s) to ISO dates\n")
+        l['last_migration'] = t0.isoformat()
+    return l
 
 def find(l, t):
     return next((x for x in l['items'] if x['topic'] == t), None)
 
 def mkpoint(day, state='pending'):
-    return f"{day.strftime('%m-%d')}:{state}"
+    return f"{day.isoformat()}:{state}"
 
 def cmd_init(a, l):
     print(f"ledger ready at {a.file} (items={len(l['items'])})")
@@ -52,18 +92,20 @@ def cmd_add(a, l):
 def cmd_mark(a, l):
     it = find(l, a.topic)
     if not it:
-        print(f"NOGLOVE: no such topic '{a.topic}'"); return
+        print(f"NOGLOVE: no such topic '{a.topic}'", file=sys.stderr)
+        sys.exit(1)
     if it.get('done'):
-        print(f"already done: {a.topic}"); return
+        print(f"already done: {a.topic}")
+        return
     t0 = d(a.date)
     pend = [i for i, c in enumerate(it['chain']) if c.endswith(':pending')]
     if not pend:
-        print("no pending points left"); return
+        print("no pending points left", file=sys.stderr)
+        sys.exit(1)
     i = pend[0]
-    mmdd = t0.strftime('%m-%d')
-    it['chain'][i] = f"{mmdd}:{a.result}"
+    it['chain'][i] = f"{t0.isoformat()}:{a.result}"
     if a.result == 'correct':
-        tail = [c.split(':')[1] for c in it['chain']]
+        tail = [c.split(':', 1)[1] for c in it['chain']]
         streak = 0
         for s in tail:
             if s == 'correct':
@@ -72,7 +114,7 @@ def cmd_mark(a, l):
                 break
         if streak >= 2:
             it['done'] = True
-            it['chain'] = [c if ':correct' in c else c.split(':')[0] + ':skipped' for c in it['chain']]
+            it['chain'] = [c if ':correct' in c else c.split(':', 1)[0] + ':skipped' for c in it['chain']]
             print(f"DONE: {it['topic']} (2 consecutive correct)")
         else:
             print(f"correct 1/2: {it['topic']}, next point stands")
@@ -90,14 +132,11 @@ def cmd_mark(a, l):
         else:
             it['note'] = (it.get('note') or '') + f' | pushed x1@{t0.isoformat()}'
             print(f"pushed: {it['topic']}, remaining points shifted")
-    it['chain'][i] = it['chain'][i] if a.result == 'correct' else it['chain'][i]
-    # keep due = earliest pending date
-    for c in it['chain']:
-        if c.endswith(':pending'):
-            mm, dd = c.split(':')[0].split('-')
-            yr = t0.year if int(mm) >= t0.month or int(mm) == 1 else t0.year + 1
-            it['due'] = f"{yr}-{int(mm):02d}-{int(dd):02d}"
-            break
+    # keep due = earliest pending date (chain dates are full ISO since v1.1)
+    pend_dates = [datetime.date.fromisoformat(c.split(':', 1)[0])
+                  for c in it['chain'] if c.endswith(':pending')]
+    if pend_dates:
+        it['due'] = min(pend_dates).isoformat()
 
 def cmd_report(a, l):
     t0 = d(a.date)
@@ -110,13 +149,13 @@ def cmd_report(a, l):
         for c in it['chain']:
             if not c.endswith(':pending'):
                 continue
-            dt = t0.replace(month=int(c.split('-')[0]), day=int(c.split(':')[0].split('-')[1]))
+            dt = datetime.date.fromisoformat(c.split(':', 1)[0])
             if dt == t0:
                 today_pts.append(it['topic'])
             elif dt < t0:
-                overdue.append((it['topic'], c.split(':')[0]))
+                overdue.append((it['topic'], dt.isoformat()))
             elif (dt - t0).days <= 2:
-                due_soon.append((it['topic'], c.split(':')[0]))
+                due_soon.append((it['topic'], dt.isoformat()))
     print(f"== 复习晨报 {t0.isoformat()} ==")
     print(f"今日点位({len(today_pts)}): " + ('、'.join(today_pts) or '无'))
     print(f"逾期区({len(overdue)}): " + ('、'.join(f"{t}({dd})" for t, dd in overdue) or '无'))
@@ -133,8 +172,9 @@ def main():
     a = ap.parse_args()
     l = load(a.file)
     {'init': cmd_init, 'add': cmd_add, 'mark': cmd_mark, 'report': cmd_report}[a.cmd](a, l)
-    if a.cmd != 'report':
-        l['last_ingest'] = datetime.datetime.now().isoformat(timespec='seconds')
+    if a.cmd != 'report' or l.get('last_migration'):
+        if a.cmd != 'report':
+            l['last_ingest'] = datetime.datetime.now().isoformat(timespec='seconds')
         save(a.file, l)
 
 if __name__ == '__main__':
