@@ -131,7 +131,7 @@ def test_unfixable_point_skipped_and_migration_runs_once(tmp_path):
     r = run('report', '--file', str(p), '--date', '2026-12-21')  # old code: ValueError crash
     assert r.returncode == 0 and 'skipped' in r.stderr
     it = ledger(tmp_path)['bad'] if False else next(x for x in ledger(tmp_path)['items'] if x['topic'] == 'bad')
-    assert it['chain'][1] == '1970-01-01:skipped'
+    assert it['chain'][1] == '02-30:skipped'
     note_after_first = it['note']
     run('report', '--file', str(p), '--date', '2026-12-21')  # schema gate: no second migration
     assert it['note'] == note_after_first and 'migrated@' in it['note']

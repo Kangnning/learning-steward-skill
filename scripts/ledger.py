@@ -58,6 +58,7 @@ def migrate(l):
             except ValueError:
                 due = None
         anchor = due or today
+        weak_anchor = due is None  # no reliable year anchor: today may misplace far points
         changed, skipped = False, 0
         fixed = []
         for c in chain:
@@ -78,7 +79,9 @@ def migrate(l):
             if point:
                 fixed.append(f"{point.isoformat()}:{c.split(':', 1)[1]}")
             else:
-                fixed.append("1970-01-01:skipped")  # dead point; report skips non-pending
+                # keep the original mm-dd text for readability; state must leave
+                # pending so report/mark never parse the broken date
+                fixed.append(f"{c.split(':', 1)[0]}:skipped")
                 skipped += 1
             changed = True
         it['chain'] = fixed
@@ -86,7 +89,8 @@ def migrate(l):
             n += 1
             it['note'] = (it.get('note') or '') + f' | migrated@{today.isoformat()}'
             if skipped:
-                sys.stderr.write(f"'{it['topic']}': {skipped} unfixable chain point(s) -> skipped\n")
+                hint = ' — no due anchor, please verify manually' if weak_anchor else ''
+                sys.stderr.write(f"'{it['topic']}': {skipped} unfixable chain point(s) -> skipped{hint}\n")
     if n:
         sys.stderr.write(f"migrated {n} item(s) to ISO chain dates\n")
         l['last_migration'] = today.isoformat()
