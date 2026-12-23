@@ -53,7 +53,7 @@ pytest -q
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) — v1.1 migrates legacy `mm-dd` chain points to full ISO dates (schema v2, runs once automatically).
+See [CHANGELOG.md](CHANGELOG.md) — v1.2 adds an explicit `stubborn` flag; v1.1 migrates legacy `mm-dd` chain points to full ISO dates (schema v2, runs once automatically).
 
 ## Contest
 

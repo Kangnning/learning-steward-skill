@@ -5,9 +5,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - strategy:
+          matrix:
+            python-version: ['3.9', '3.11', '3.12']
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - run: pip install pytest ruff
+          python-version: ${{ matrix.python-version }}
+      - run: pip install pytest ruff  # mirrors the [project.optional-dependencies] dev extra
       - run: ruff check scripts/ tests/
       - run: pytest -q

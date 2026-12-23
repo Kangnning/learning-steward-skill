@@ -18,6 +18,7 @@
 - `mark` errors (unknown topic, no pending points) now exit non-zero and print to stderr; success output unchanged on stdout
 - Removed a dead self-assignment in `cmd_mark`; `due` is settled on DONE
 - Added pytest suite (11 cases incl. cross-year boundary, migration anchor, unfixable dates) and GitHub Actions CI (ruff + pytest)
+- `mark` on a fully-spent open item (the daily stubborn-grading case) appends a dated point instead of exiting with an error, so stubborn items can actually clear
 - Added MIT LICENSE file (README already declared MIT)
 
 ## v1.0 (2026-12-17)

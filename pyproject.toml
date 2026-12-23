@@ -6,6 +6,9 @@ requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "Kangnning" }]
 
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
 [tool.ruff]
 line-length = 120
 target-version = "py311"

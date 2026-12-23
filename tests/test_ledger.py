@@ -105,6 +105,39 @@ def test_readd_after_done(tmp_path):
     assert it['done'] is False and len(it['chain']) == 3
 
 
+def test_readd_clears_legacy_stubborn(tmp_path):
+    add(tmp_path)
+    mark(tmp_path, 't1', 'wrong', '2026-12-21')
+    mark(tmp_path, 't1', 'wrong', '2026-12-24')   # stubborn
+    mark(tmp_path, 't1', 'correct', '2026-12-25')  # stubborn clears on daily passes
+    mark(tmp_path, 't1', 'correct', '2026-12-26')  # done -> stubborn False
+    it = ledger(tmp_path)['items'][0]
+    assert it['done'] is True and it['stubborn'] is False
+    add(tmp_path)                                   # re-add
+    it = ledger(tmp_path)['items'][0]
+    assert it['stubborn'] is False and 'stubborn' not in it['note']
+    r = run('report', '--file', str(tmp_path / 'l.json'), '--date', '2026-12-27')
+    assert 't1' not in r.stdout.split('顽固区')[1].split('两天内')[0]
+
+
+def test_corrupt_ledger_nonzero_exit(tmp_path):
+    p = tmp_path / 'l.json'
+    p.write_text('{not json', encoding='utf-8')
+    r = run('report', '--file', str(p))
+    assert r.returncode == 1 and 'not valid JSON' in r.stderr
+
+
+def test_bad_date_nonzero_exit(tmp_path):
+    r = run('add', '--file', str(tmp_path / 'l.json'), '--topic', 't', '--date', 'soon')
+    assert r.returncode == 1 and 'bad --date' in r.stderr
+
+
+def test_missing_topic_nonzero_exit(tmp_path):
+    add(tmp_path)
+    r = run('mark', '--file', str(tmp_path / 'l.json'), '--result', 'correct')
+    assert r.returncode == 1 and '--topic is required' in r.stderr
+
+
 def test_noglove_nonzero_exit(tmp_path):
     add(tmp_path)
     r = mark(tmp_path, 'ghost', 'correct', '2026-12-21')

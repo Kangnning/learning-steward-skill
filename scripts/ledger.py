@@ -18,9 +18,18 @@ RULE = "1/3/7 spaced review; 2 consecutive correct => done; wrong => push; >=2 w
 STEPS = [1, 3, 7]
 
 def d(s=None):
-    return datetime.date.fromisoformat(s) if s else datetime.date.today()
+    if not s:
+        return datetime.date.today()
+    try:
+        return datetime.date.fromisoformat(s)
+    except ValueError:
+        sys.stderr.write(f"bad --date '{s}': expected YYYY-MM-DD\n")
+        sys.exit(1)
 
 def key(t):
+    # uuid over topic-hash: t.visible topic stability is nice but collisions
+    # corrupt items; an 8-hex random id keeps the ledger consistent. `t` kept
+    # in the signature for future hash-based opt-in.
     return 's-' + uuid.uuid4().hex[:8]
 
 SCHEMA_VERSION = 2
@@ -29,14 +38,20 @@ def load(p):
     if not os.path.exists(p):
         return {"items": [], "rule": RULE, "last_ingest": None, "schema_version": SCHEMA_VERSION}
     with open(p, encoding='utf-8') as f:
-        l = json.load(f)
+        try:
+            l = json.load(f)
+        except ValueError as e:
+            sys.stderr.write(f"ledger file is not valid JSON: {p} ({e})\n")
+            sys.exit(1)
     if l.get('schema_version') != SCHEMA_VERSION:
         l = migrate(l)
     return l
 
 def save(p, l):
-    with open(p, 'w', encoding='utf-8') as f:
+    tmp = f"{p}.tmp"
+    with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(l, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, p)  # atomic: an interrupted write can no longer corrupt the ledger
 
 _OLD = re.compile(r'^(\d{2})-(\d{2}):')
 
@@ -118,8 +133,9 @@ def cmd_add(a, l):
         print(f"skip: '{a.topic}' already on ledger (idempotent)")
         return
     if ex and ex.get('done'):
+        note = re.sub(r'\s*\|\s*stubborn@\S+', '', ex.get('note') or '')
         ex.update(done=False, chain=[mkpoint(t0 + datetime.timedelta(days=s)) for s in STEPS],
-                  fails=0, stubborn=False, note=(ex.get('note') or '') + ' | re-added ' + t0.isoformat())
+                  fails=0, stubborn=False, note=note + ' | re-added ' + t0.isoformat())
         print(f"re-added (was done): {a.topic}")
         return
     item = {"id": key(a.topic), "topic": a.topic, "prompt": a.prompt or "",
@@ -140,20 +156,24 @@ def cmd_mark(a, l):
     t0 = d(a.date)
     pend = [i for i, c in enumerate(it['chain']) if c.endswith(':pending')]
     if not pend:
-        print("no pending points left", file=sys.stderr)
-        sys.exit(1)
+        # every scheduled point is spent but the item is not done — the daily
+        # stubborn-grading case: append a dated point so the answer still counts
+        it['chain'].append(mkpoint(t0))
+        pend = [len(it['chain']) - 1]
     i = pend[0]
     it['chain'][i] = f"{t0.isoformat()}:{a.result}"
     if a.result == 'correct':
-        tail = [c.split(':', 1)[1] for c in it['chain']]
+        answered = [c.split(':', 1)[1] for c in it['chain']
+                    if not c.endswith(':pending') and not c.endswith(':skipped')]
         streak = 0
-        for s in tail:
+        for s in reversed(answered):  # consecutive = most recent answered points
             if s == 'correct':
                 streak += 1
             else:
                 break
         if streak >= 2:
             it['done'] = True
+            it['stubborn'] = False
             it['chain'] = [c if ':correct' in c else c.split(':', 1)[0] + ':skipped' for c in it['chain']]
             it['due'] = t0.isoformat()
             print(f"DONE: {it['topic']} (2 consecutive correct)")
@@ -212,6 +232,9 @@ def main():
     ap.add_argument('--result', choices=['correct', 'wrong'])
     ap.add_argument('--date')
     a = ap.parse_args()
+    if a.cmd in ('add', 'mark') and not a.topic:
+        sys.stderr.write(f"--topic is required for '{a.cmd}'\n")
+        sys.exit(1)
     l = load(a.file)
     {'init': cmd_init, 'add': cmd_add, 'mark': cmd_mark, 'report': cmd_report}[a.cmd](a, l)
     if a.cmd != 'report' or l.get('last_migration'):
