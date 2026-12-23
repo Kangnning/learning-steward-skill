@@ -2,10 +2,19 @@
 
 ## v1.2 (2026-12-23)
 
-- `items` gain an explicit `stubborn` boolean (set on 2nd fail, reset on re-add); legacy ledgers backfill it from `note` during migration; `report` keeps the note fallback for hand-edited ledgers
+**Migration notice: ledgers created by v1.0 are upgraded automatically on first load (schema v2). No manual action needed.**
+
+- Explicit `stubborn` boolean on items: set on the 2nd fail, reset on re-add and on DONE; legacy ledgers backfill it from `note` during migration; `report` keeps the note fallback for hand-edited ledgers
+- **Bug fix — streak counting**: the two-consecutive-correct rule is now counted over answered points in answer order; it was counted from the head of the chain, so a wrong-wrong-correct-correct run never cleared
+- **Bug fix — daily stubborn grading**: `mark` on a fully-spent open item appends a dated point instead of exiting with an error, so stubborn items can actually clear their two daily corrects
+- Re-add strips legacy `stubborn@` notes so a cleared item does not haunt the morning briefing again
+- CLI robustness: corrupt ledger JSON, invalid `--date`, missing `--topic` → readable stderr message + exit 1 (previously a raw traceback)
+- Atomic ledger writes (temp file + rename): an interrupted run can no longer corrupt the file
 - Docs aligned with schema v2: rules.md/use-cases.md now show full ISO chain dates and uuid ids (the `slot` field never existed in code and is removed from docs)
 - `assets/ledger.empty.json` now carries `schema_version: 2`
-- Added `.gitignore` (caches, local ledger files) and `[project]` metadata in `pyproject.toml`
+- Item ids switched from crc32 (4-digit, collision-prone) to 8-char uuid hex
+- CI: pytest matrix 3.10 / 3.11 / 3.12 (floor raised from 3.9 — honest tested floor); dev extras declared in `pyproject.toml`
+- Added MIT LICENSE file (README already declared MIT); added `.gitignore`
 
 ## v1.1 (2026-12-23)
 
