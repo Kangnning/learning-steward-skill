@@ -41,6 +41,20 @@ Then just talk to the agent: *"Create a review ledger for Alice: today I learned
 - [`references/use-cases.md`](references/use-cases.md) — three reproducible use cases (official format: task / input / steps / expected / actual)
 - [`README_CN.md`](README_CN.md) — 中文说明
 
+## Development
+
+```bash
+pip install pytest ruff
+ruff check scripts/ tests/
+pytest -q
+```
+
+[![CI](https://github.com/Kangnning/learning-steward-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/Kangnning/learning-steward-skill/actions/workflows/ci.yml)
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) — v1.1 migrates legacy `mm-dd` chain points to full ISO dates (schema v2, runs once automatically).
+
 ## Contest
 
 Entry for the **2026 QwenPaw Plugin & Agent Card Challenge** (Agent Card track, custom topic). All demo data is fictional (student Alice) — zero real user data.

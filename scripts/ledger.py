@@ -23,10 +23,16 @@ def d(s=None):
 def key(t):
     return 's-' + uuid.uuid4().hex[:8]
 
+SCHEMA_VERSION = 2
+
 def load(p):
     if not os.path.exists(p):
-        return {"items": [], "rule": RULE, "last_ingest": None}
-    return migrate(json.load(open(p, encoding='utf-8')))
+        return {"items": [], "rule": RULE, "last_ingest": None, "schema_version": SCHEMA_VERSION}
+    with open(p, encoding='utf-8') as f:
+        l = json.load(f)
+    if l.get('schema_version') != SCHEMA_VERSION:
+        l = migrate(l)
+    return l
 
 def save(p, l):
     with open(p, 'w', encoding='utf-8') as f:
@@ -35,31 +41,56 @@ def save(p, l):
 _OLD = re.compile(r'^(\d{2})-(\d{2}):')
 
 def migrate(l):
-    """v1.0 ledgers stored chain points as mm-dd:state without a year.
-    Infer year: month >= current month -> this year, else next year."""
-    t0 = datetime.date.today()
+    """schema 1 ledgers stored chain points as mm-dd:state without a year.
+    Anchor the year on the item's ISO `due` (not today!) so a December ledger
+    opened in March resolves into the past, not the future. Points whose
+    mm-dd is an impossible date become :skipped so report keeps working."""
+    today = datetime.date.today()
     n = 0
     for it in l.get('items', []):
         chain = it.get('chain') or []
-        if any(_OLD.match(c) for c in chain):
-            fixed = []
-            for c in chain:
-                m = _OLD.match(c)
-                if not m:
-                    fixed.append(c)
-                    continue
-                mm, dd = int(m.group(1)), int(m.group(2))
-                yr = t0.year if mm >= t0.month else t0.year + 1
+        if not any(_OLD.match(c) for c in chain):
+            continue
+        due = None
+        if it.get('due'):
+            try:
+                due = datetime.date.fromisoformat(it['due'])
+            except ValueError:
+                due = None
+        anchor = due or today
+        changed, skipped = False, 0
+        fixed = []
+        for c in chain:
+            m = _OLD.match(c)
+            if not m:
+                fixed.append(c)
+                continue
+            mm, dd = int(m.group(1)), int(m.group(2))
+            point = None
+            for yr in (anchor.year, anchor.year + 1):
                 try:
-                    fixed.append(f"{datetime.date(yr, mm, dd).isoformat()}:{c.split(':', 1)[1]}")
-                    n += 1
+                    cand = datetime.date(yr, mm, dd)
                 except ValueError:
-                    fixed.append(c)  # impossible date, keep as-is
-            it['chain'] = fixed
-            it['note'] = (it.get('note') or '') + f' | migrated@{t0.isoformat()}'
+                    break  # impossible date -> skipped below
+                if datetime.timedelta(0) <= cand - anchor <= datetime.timedelta(days=90):
+                    point = cand
+                    break
+            if point:
+                fixed.append(f"{point.isoformat()}:{c.split(':', 1)[1]}")
+            else:
+                fixed.append("1970-01-01:skipped")  # dead point; report skips non-pending
+                skipped += 1
+            changed = True
+        it['chain'] = fixed
+        if changed:
+            n += 1
+            it['note'] = (it.get('note') or '') + f' | migrated@{today.isoformat()}'
+            if skipped:
+                sys.stderr.write(f"'{it['topic']}': {skipped} unfixable chain point(s) -> skipped\n")
     if n:
-        sys.stderr.write(f"migrated {n} legacy mm-dd chain point(s) to ISO dates\n")
-        l['last_migration'] = t0.isoformat()
+        sys.stderr.write(f"migrated {n} item(s) to ISO chain dates\n")
+        l['last_migration'] = today.isoformat()
+    l['schema_version'] = SCHEMA_VERSION
     return l
 
 def find(l, t):
@@ -115,6 +146,7 @@ def cmd_mark(a, l):
         if streak >= 2:
             it['done'] = True
             it['chain'] = [c if ':correct' in c else c.split(':', 1)[0] + ':skipped' for c in it['chain']]
+            it['due'] = t0.isoformat()
             print(f"DONE: {it['topic']} (2 consecutive correct)")
         else:
             print(f"correct 1/2: {it['topic']}, next point stands")

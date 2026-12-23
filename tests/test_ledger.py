@@ -60,7 +60,7 @@ def test_wrong_pushes_remaining(tmp_path):
     assert chain_dates(tmp_path) == ['2026-12-21', '2026-12-24', '2026-12-28']
 
 
-def test_two_wrong_stubborm(tmp_path):
+def test_two_wrong_stubborn(tmp_path):
     add(tmp_path)
     mark(tmp_path, 't1', 'wrong', '2026-12-21')
     mark(tmp_path, 't1', 'wrong', '2026-12-24')
@@ -107,3 +107,31 @@ def test_noglove_nonzero_exit(tmp_path):
     add(tmp_path)
     r = mark(tmp_path, 'ghost', 'correct', '2026-12-21')
     assert r.returncode == 1 and 'NOGLOVE' in r.stderr
+
+
+def test_migration_anchor_uses_due_not_today(tmp_path):
+    """December ledger opened months later must resolve into the past."""
+    p = tmp_path / 'l.json'
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump({"items": [{"id": "s-0002", "topic": "old", "prompt": "", "source": "",
+                              "due": "2025-12-21", "chain": ["12-21:pending", "12-24:pending"],
+                              "done": False, "fails": 0, "note": ""}],
+                   "rule": "x", "last_ingest": None}, f)
+    run('report', '--file', str(p), '--date', '2026-06-01')
+    assert chain_dates(tmp_path, 'old') == ['2025-12-21', '2025-12-24']
+
+
+def test_unfixable_point_skipped_and_migration_runs_once(tmp_path):
+    p = tmp_path / 'l.json'
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump({"items": [{"id": "s-0003", "topic": "bad", "prompt": "", "source": "",
+                              "due": "2026-12-21", "chain": ["12-21:pending", "02-30:pending"],
+                              "done": False, "fails": 0, "note": ""}],
+                   "rule": "x", "last_ingest": None}, f)
+    r = run('report', '--file', str(p), '--date', '2026-12-21')  # old code: ValueError crash
+    assert r.returncode == 0 and 'skipped' in r.stderr
+    it = ledger(tmp_path)['bad'] if False else next(x for x in ledger(tmp_path)['items'] if x['topic'] == 'bad')
+    assert it['chain'][1] == '1970-01-01:skipped'
+    note_after_first = it['note']
+    run('report', '--file', str(p), '--date', '2026-12-21')  # schema gate: no second migration
+    assert it['note'] == note_after_first and 'migrated@' in it['note']
