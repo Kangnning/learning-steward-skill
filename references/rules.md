@@ -6,42 +6,54 @@
 
 ## 1. 核心对象：复习账本（ledger）
 
-结构抽象自本工作区 `study_review.json`（本轮核实字段形态：90 items，chain 为 3 元素字符串列表，slot ∈ morning/noon/evening）：
+> schema v2（v1.1 起）。v1.0 的 `mm-dd` 无年份链点位在首次加载时**自动迁移**一次（`schema_version` 门控），
+> 年份锚定在条目的 ISO `due` 上；无法解析的坏日期转 `:skipped` 并在 stderr 提示，不阻塞晨报。
 
 ```jsonc
 {
+  "schema_version": 2,         // 迁移门控：!=2 时加载即迁移，迁移完写回
   "items": [
     {
-      "id": "s-0001",              // 稳定 ID，入账时生成
-      "topic": "一元二次不等式",      // 知识点（string）
+      "id": "s-3f9a21c4",           // 入账时生成的 uuid 前 8 位十六进制（v1.0 旧值原样保留）
+      "topic": "一元二次不等式",      // 知识点（string），同 topic 且未 done 时重复入账会被跳过（幂等）
       "prompt": "x²-3x+2<0 的解集?",  // 自测问题（可选，无则只列 topic）
-      "source": "12-18 日报",        // 入账出处（可追溯）
-      "due": "2026-12-19",          // 最近一个待复习日（string, YYYY-MM-DD，用户时区）
-      "slot": "morning",            // 晨报展示分组：morning/noon/evening
-      "chain": ["12-19:pending", "12-21:-", "12-25:-"],  // 1/3/7 天三次复习点位
-      "done": false,                // 全部点位按规则完成 → true
-      "note": ""                    // 顽固标记、顺延原因等人类可读备注
+      "source": "2026-12-18 日报",   // 入账出处（可追溯）
+      "due": "2026-12-19",          // 最近一个待复习日（ISO YYYY-MM-DD）
+      "chain": ["2026-12-19:pending", "2026-12-21:pending", "2026-12-25:pending"],
+                                    // 1/3/7 天三次复习点位，完整 ISO:状态
+                                    // 状态 ∈ pending / correct / wrong / skipped
+      "done": false,                // 连对 2 次销账 → true（chain 剩余点位转 skipped）
+      "stubborn": false,            // 显式顽固标记（v1.2 新增；旧账本迁移时从 note 回填）
+      "note": ""                    // migrated@ / pushed xN@ / stubborn@ 等人类可读备注
     }
   ],
-  "rule": "1/3/7 spaced review; 2 consecutive correct => done; fail => push +1 step; >=2 fails => stubborn",
-  "last_ingest": "2026-12-18T23:30:00+08:00"   // 上次日报摄取时间，幂等防重
+  "rule": "1/3/7 spaced review; 2 consecutive correct => done; wrong => push; >=2 wrong => stubborn",
+  "last_ingest": "2026-12-18T23:30:00",   // 上次写账时间（记账信息；幂等由 topic 去重实现）
+  "last_migration": "2026-12-23"          // 最近一次 schema 迁移日期（v2 起存在）
 }
 ```
 
-## 2. 生命周期规则（agent 判定逻辑，写死在 SKILL.md）
+## 2. 生命周期规则（判定逻辑在 scripts/ledger.py，SKILL.md 引用）
 
-1. **入账**：日报摄取时每个新知识点建 item，chain 初始化为 `今天+1d / +3d / +7d` 三个复习点位。
-2. **销账（连对两次才算过）**：某点位复习后用户回报结果；同一 item 连续 2 次"对"→ 剩余点位作废、`done=true`；账本体积随 done 项定期归档。
-3. **顺延**：任一回答"错/没记住"→ 未走过的点位整体后移一档（1↔3↔7 内右移，7 之后按 7 重复），`note` 记 `pushed x1`。
-4. **顽固升级**：累计失败 ≥2 次 → `note` 打 `stubborn`，该 item 每日必现于晨报"顽固区"，直到连续 2 次答对方可销账。
-5. **幂等摄取**：以 `last_ingest` + topic 去重；同一日报重贴不产生重复账目。
+1. **入账**：每个新知识点建 item，chain 初始化为 `今天+1d / +3d / +7d`（完整 ISO 日期）。
+   幂等：同 topic 且未 done → 跳过不重复；已 done → 重开新一轮 chain。
+2. **销账（连对两次才算过）**：点位复习后由**用户**回报结果（agent 永不判卷）；连续 2 次
+   correct → 剩余点位转 skipped、`done=true`、`due` 落在结算日。
+3. **顺延**：回答 wrong → 未走过的 pending 点位整体右移（+3 / +7 / +7…），`note` 记 `pushed xN`，
+   `due` 重算为最早 pending 日（correct 分支同样重算）。
+4. **顽固升级**：累计 fails ≥2 → `stubborn=true`（并在 `note` 打 `stubborn@日期`），该 item
+   每日必现于晨报"顽固区"，直到连对 2 次销账。
+5. **幂等摄取**：以 topic 去重；同一日报重贴不产生重复账目。
+6. **退出码**：正常流程 0；错误（NOGLOVE 未找到 topic / 无剩余点位）→ stderr + 退出码 1，
+   便于脚本化调用判成败。
 
 ## 3. 两条流水线
 
 - **晚间·日报摄取**（触发：用户贴日报文本，或 23:30 cron 提醒"该交日报了"）：
   解析 → 新知识点入账 / 对已有 pending 点位做销账·顺延·顽固判定 → 输出 diff（入 N 条 / 销 M 条 / 顺延 K 条 / 顽固 +J 条）。
 - **晨间·晨报**（触发：07:30 cron，`--type agent --silent`，投递渠道由用户接）：
-  读账本 → 按 slot 分组输出"今天该看什么"：`今日点位(topic+prompt)` + `逾期区` + `顽固区`；晨报只提醒不出题，答题结果由用户回报后走晚间销账。
+  读账本 → 按"今日点位 / 逾期区 / 顽固区 / 两天内到点"分组输出该看什么（topic+prompt）；
+  晨报只提醒不出题，答题结果由用户回报后走晚间销账。
 
 ## 4. Agent 配置 vs 用户接入点（打包边界）
 
@@ -60,7 +72,7 @@
 
 ## 5. v0 明确不做
 
-不出题（题目来源=用户日报自带 prompt 或留空）、不接 Anki/外部 SRS、不自动抓取邮件（涉隐私授权，留作 v1 接入点）、账本不做多学生隔离（单账本单人，多人=多 workspace）。
+不出题（题目来源=用户日报自带 prompt 或留空）、不接 Anki/外部 SRS、不自动抓取邮件（涉隐私授权，留作 v1 接入位）、账本不做多学生隔离（单账本单人，多人=多 workspace）。
 
 ## 6. 与"Agent Card"规格的映射
 

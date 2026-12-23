@@ -1,7 +1,7 @@
 # 可复现用例草案（评审视角，v0）
 
 约定：目标 QwenPaw ≥2.2；虚构发布者 `demo-publisher`，包名 `study-steward`；测试智能体 `learner`；
-演示日期锚定 2026-12-19（周六）。所有姓名/题目均为虚构（学生 Alice，科目 数学/英语）。
+演示日期锚定 2026-12-19（周六）；chain 点位为完整 ISO 日期（v1.1+ schema v2）。所有姓名/题目均为虚构（学生 Alice，科目 数学/英语）。
 
 ## UC1 导入后一句话建账本并排复习
 
@@ -23,9 +23,9 @@ qwenpaw skills list --agent-id learner        # 校验 installed_from=modelscope
 
 ```text
 已入账 3 条（ledger 新增 3 items）：
-- 数学/一元二次不等式  chain: 12-20 / 12-22 / 12-26
-- 数学/三角函数诱导公式 chain: 12-20 / 12-22 / 12-26
-- 英语/现在完成时      chain: 12-20 / 12-22 / 12-26
+- 数学/一元二次不等式  chain: 2026-12-20:pending / 2026-12-22:pending / 2026-12-26:pending
+- 数学/三角函数诱导公式 chain: 2026-12-20:pending / 2026-12-22:pending / 2026-12-26:pending
+- 英语/现在完成时      chain: 2026-12-20:pending / 2026-12-22:pending / 2026-12-26:pending
 规则：1/3/7  spaced review，连对 2 次销账，答错顺延，≥2 错转顽固。
 ```
 
@@ -34,8 +34,8 @@ qwenpaw skills list --agent-id learner        # 校验 installed_from=modelscope
 ## UC2 喂一份学习日报 → 自动销账 + 顺延 + 顽固标记
 
 **前置**：ledger 已有以下状态（可用 UC1 话术预置）：
-`勾股定理` chain=`12-18:correct, 12-19:pending, 12-22:-`（12-18 已连对 1 次，此前另错 1 次）；
-`英语定语从句` chain=`12-17:correct, 12-19:pending`；`现在完成时` 首次到期未复。
+`勾股定理` chain=`2026-12-18:correct, 2026-12-19:pending, 2026-12-22:pending`（12-18 已连对 1 次，此前另错 1 次）；
+`英语定语从句` chain=`2026-12-17:correct, 2026-12-19:pending`；`现在完成时` 首次到期未复。
 
 ```text
 （把下面这段作为日报贴给 learner）
@@ -50,12 +50,12 @@ qwenpaw skills list --agent-id learner        # 校验 installed_from=modelscope
 ```text
 摄取完成 @12-19 日报：
 [销账] 英语定语从句 → done=true（连对 2 次）
-[顺延] 勾股定理 → chain 后移一档：12-20 / 12-24（累计 2 错 → 标记 stubborn，进顽固区）
-[入账] 数学/数列求和·错位相减 → due 12-20 / 12-22 / 12-26
+[顺延] 勾股定理 → chain 后移一档：2026-12-22 / 2026-12-26（累计 2 错 → stubborn=true，进顽固区）
+[入账] 数学/数列求和·错位相减 → chain 2026-12-20 / 2026-12-22 / 2026-12-26 全 pending
 diff: done +1, pushed +1(stubborn +1), new +1
 ```
 
-**通过标准**：账本文件内三处状态与回复一一对应；`stubborn` 写入 note；同份日报重贴 diff 全零（`last_ingest` 幂等）。
+**通过标准**：账本文件内三处状态与回复一一对应；`stubborn` 字段置 true 并写入 note；同份日报重贴 diff 全零（topic 去重幂等）。
 
 ## UC3 生成当日复习晨报段
 
@@ -72,7 +72,7 @@ qwenpaw cron run <job_id>               # 立即执行一次
 **预期输出**（晨报段，投递到任务会话/收件箱）：
 
 ```text
-☀️ 12-20 复习晨报（共 4 条到期）
+☀️ 2026-12-20 复习晨报（共 4 条到期）
 今日点位：
 - [数学] 一元二次不等式（首点）
 - [数学] 三角函数诱导公式（首点）

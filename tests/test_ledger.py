@@ -17,7 +17,8 @@ def add(tmp_path, topic='t1', date='2026-12-20'):
 
 
 def ledger(tmp_path):
-    return json.load(open(tmp_path / 'l.json', encoding='utf-8'))
+    with open(tmp_path / 'l.json', encoding='utf-8') as f:
+        return json.load(f)
 
 
 def mark(tmp_path, topic, result, date):
@@ -66,6 +67,7 @@ def test_two_wrong_stubborn(tmp_path):
     mark(tmp_path, 't1', 'wrong', '2026-12-24')
     it = ledger(tmp_path)['items'][0]
     assert it['fails'] == 2 and 'stubborn' in it['note']
+    assert it['stubborn'] is True
 
 
 def test_cross_year_chain_and_report(tmp_path):
@@ -119,6 +121,20 @@ def test_migration_anchor_uses_due_not_today(tmp_path):
                    "rule": "x", "last_ingest": None}, f)
     run('report', '--file', str(p), '--date', '2026-06-01')
     assert chain_dates(tmp_path, 'old') == ['2025-12-21', '2025-12-24']
+
+
+def test_migration_backfills_stubborn_flag(tmp_path):
+    p = tmp_path / 'l.json'
+    with open(p, 'w', encoding='utf-8') as f:
+        json.dump({"items": [{"id": "s-0004", "topic": "legacy", "prompt": "", "source": "",
+                              "due": "2026-12-21",
+                              "chain": ["2026-12-21:pending", "2026-12-23:pending"],
+                              "done": False, "fails": 2,
+                              "note": " | stubborn@2026-12-21"}],
+                   "rule": "x", "last_ingest": None}, f)  # no schema_version -> migration runs
+    run('report', '--file', str(p), '--date', '2026-12-21')
+    it = next(x for x in ledger(tmp_path)['items'] if x['topic'] == 'legacy')
+    assert it['stubborn'] is True
 
 
 def test_unfixable_point_skipped_and_migration_runs_once(tmp_path):

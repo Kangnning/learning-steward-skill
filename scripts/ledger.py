@@ -46,8 +46,11 @@ def migrate(l):
     opened in March resolves into the past, not the future. Points whose
     mm-dd is an impossible date become :skipped so report keeps working."""
     today = datetime.date.today()
-    n = 0
+    n, did = 0, False
     for it in l.get('items', []):
+        if it.get('stubborn') is None and 'stubborn' in (it.get('note') or ''):
+            it['stubborn'] = True  # backfill explicit flag from legacy note
+            did = True
         chain = it.get('chain') or []
         if not any(_OLD.match(c) for c in chain):
             continue
@@ -87,13 +90,15 @@ def migrate(l):
         it['chain'] = fixed
         if changed:
             n += 1
+            did = True
             it['note'] = (it.get('note') or '') + f' | migrated@{today.isoformat()}'
             if skipped:
                 hint = ' — no due anchor, please verify manually' if weak_anchor else ''
                 sys.stderr.write(f"'{it['topic']}': {skipped} unfixable chain point(s) -> skipped{hint}\n")
-    if n:
-        sys.stderr.write(f"migrated {n} item(s) to ISO chain dates\n")
-        l['last_migration'] = today.isoformat()
+    if did:
+        if n:
+            sys.stderr.write(f"migrated {n} item(s) to ISO chain dates\n")
+        l['last_migration'] = today.isoformat()  # gate report-mode persistence too
     l['schema_version'] = SCHEMA_VERSION
     return l
 
@@ -114,13 +119,13 @@ def cmd_add(a, l):
         return
     if ex and ex.get('done'):
         ex.update(done=False, chain=[mkpoint(t0 + datetime.timedelta(days=s)) for s in STEPS],
-                  fails=0, note=(ex.get('note') or '') + ' | re-added ' + t0.isoformat())
+                  fails=0, stubborn=False, note=(ex.get('note') or '') + ' | re-added ' + t0.isoformat())
         print(f"re-added (was done): {a.topic}")
         return
     item = {"id": key(a.topic), "topic": a.topic, "prompt": a.prompt or "",
             "source": a.source or "", "due": (t0 + datetime.timedelta(days=1)).isoformat(),
             "chain": [mkpoint(t0 + datetime.timedelta(days=s)) for s in STEPS],
-            "done": False, "fails": 0, "note": ""}
+            "done": False, "fails": 0, "stubborn": False, "note": ""}
     l['items'].append(item)
     print(f"added: {a.topic} chain={item['chain']}")
 
@@ -163,6 +168,7 @@ def cmd_mark(a, l):
             it['chain'][j] = mkpoint(t0 + datetime.timedelta(days=offsets[min(n, 2)]))
         it['due'] = t0.isoformat()
         if it['fails'] >= 2:
+            it['stubborn'] = True
             it['note'] = (it.get('note') or '') + f' | stubborn@{t0.isoformat()}'
             print(f"STUBBORN: {it['topic']} (fails={it['fails']}) — daily from now on")
         else:
@@ -180,7 +186,7 @@ def cmd_report(a, l):
     for it in l['items']:
         if it.get('done'):
             continue
-        if 'stubborn' in (it.get('note') or ''):
+        if it.get('stubborn') or 'stubborn' in (it.get('note') or ''):
             stubborn.append(it['topic'])
         for c in it['chain']:
             if not c.endswith(':pending'):
