@@ -114,6 +114,7 @@ def migrate(l):
         if n:
             sys.stderr.write(f"migrated {n} item(s) to ISO chain dates\n")
         l['last_migration'] = today.isoformat()  # gate report-mode persistence too
+        l['_migrated_now'] = True  # transient: persist on this load only, popped before save
     l['schema_version'] = SCHEMA_VERSION
     return l
 
@@ -237,10 +238,12 @@ def main():
         sys.exit(1)
     l = load(a.file)
     {'init': cmd_init, 'add': cmd_add, 'mark': cmd_mark, 'report': cmd_report}[a.cmd](a, l)
-    if a.cmd != 'report' or l.get('last_migration'):
-        if a.cmd != 'report':
-            l['last_ingest'] = datetime.datetime.now().isoformat(timespec='seconds')
+    migrated_now = l.pop('_migrated_now', False)  # never serialized
+    if a.cmd != 'report':
+        l['last_ingest'] = datetime.datetime.now().isoformat(timespec='seconds')
         save(a.file, l)
+    elif migrated_now:
+        save(a.file, l)  # read-only command writes once: only the load that migrated
 
 if __name__ == '__main__':
     main()

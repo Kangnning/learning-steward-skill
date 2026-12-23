@@ -1,5 +1,6 @@
 """Black-box tests for ledger.py — run via pytest from the pkg directory."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -164,10 +165,12 @@ def test_report_writes_only_on_migration_load(tmp_path):
                               "done": False, "fails": 0, "note": ""}],
                    "rule": "x", "last_ingest": None}, f)
     run('report', '--file', str(p), '--date', '2026-12-21')   # migrating load -> persists
-    migrated = p.read_bytes()
-    assert b'schema_version' in migrated
-    run('report', '--file', str(p), '--date', '2026-12-21')   # plain read -> no rewrite
-    assert p.read_bytes() == migrated
+    assert b'schema_version' in p.read_bytes()
+    st = p.stat()
+    os.utime(p, (st.st_atime, st.st_mtime - 100000))
+    m0 = p.stat().st_mtime
+    run('report', '--file', str(p), '--date', '2026-12-21')   # plain read -> no rewrite (mtime probe)
+    assert p.stat().st_mtime == m0, 'report rewrote the ledger file'
 
 
 def test_migration_accepts_points_before_due(tmp_path):
